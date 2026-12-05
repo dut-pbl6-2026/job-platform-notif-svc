@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Notif.Api.Auth;
 using Notif.Api.Bootstrap;
+using Notif.Api.Configuration;
 using Notif.Api.Endpoints;
 using Notif.Api.Observability;
 using Notif.Api.Security;
@@ -61,6 +63,16 @@ if (MigrateCommand.IsInvoked(args))
 NotificationHistoryEndpoint.ValidateTokenPolicy(
     builder.Configuration[NotificationHistoryEndpoint.TokenSetting],
     builder.Environment.IsDevelopment());
+
+// Header-based identity (GatewayIdentityMiddleware) is an explicit local-only opt-in.
+StartupConfiguration.ValidateDevAuth(builder.Configuration, builder.Environment);
+
+// RS256 access tokens from auth-svc, keys from its JWKS (Jwt:MetadataAddress). Skipped during EF design-time tooling.
+if (!EF.IsDesignTime)
+{
+    builder.Services.AddRs256JwtBearer(builder.Configuration);
+    builder.Services.AddAuthorization();
+}
 
 builder.Services.AddDbContext<NotifDbContext>(o => o.UseNpgsql(conn));
 builder.Services.AddServiceHealthChecks<NotifDbContext>(builder.Configuration);
@@ -138,9 +150,9 @@ var app = builder.Build();
 app.UseServiceLogging();
 app.UseExceptionHandler();
 
-// PBL6-79: history is scoped to the caller. The gateway forwards the validated JWT subject/role
-// as X-User-Id/X-User-Role (and strips client-supplied copies); this service has no public ingress.
-app.UseMiddleware<GatewayIdentityMiddleware>();
+app.UseAuthentication();
+app.UseDevAuthIfEnabled();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
