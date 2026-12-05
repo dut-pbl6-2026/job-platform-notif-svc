@@ -1,18 +1,24 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Notif.Api.Auth;
+using Notif.Api.Configuration;
 using Notif.Api.Endpoints;
 using Notif.Api.Security;
 using Notif.Core.Entities;
 using Notif.Core.Interfaces;
 using Notif.Infrastructure.Data;
 using Notif.Infrastructure.Services;
+using Notif.Tests.Auth;
 using Xunit;
 
 namespace Notif.Tests;
@@ -25,6 +31,7 @@ namespace Notif.Tests;
 public class NotificationApiIntegrationTests
 {
     private const string HistoryToken = "hist_test-Token_456";
+    private const string InternalEmailToken = "internal_email_Token_789";
     private const string WebhookSecret = "whsec_test-Value_123";
     private const string SubscribeUpdate = "{\"update_id\":1,\"message\":{\"message_id\":1,\"chat\":{\"id\":42,\"type\":\"private\"},\"text\":\"/subscribe\"}}";
 
@@ -32,11 +39,12 @@ public class NotificationApiIntegrationTests
     {
         private readonly WebApplication _app;
 
-        public ApiHost(WebApplication app, FakeTelegramSender sender, FakeUserEmailLookup lookup)
+        public ApiHost(WebApplication app, FakeTelegramSender sender, FakeUserEmailLookup lookup, RecordingEmailSender emailSender)
         {
             _app = app;
             Sender = sender;
             Lookup = lookup;
+            EmailSender = emailSender;
             Client = app.GetTestClient();
         }
 
@@ -46,6 +54,8 @@ public class NotificationApiIntegrationTests
 
         public FakeUserEmailLookup Lookup { get; }
 
+        public RecordingEmailSender EmailSender { get; }
+
         public IServiceProvider Services => _app.Services;
 
         public ValueTask DisposeAsync() => _app.DisposeAsync();
@@ -53,11 +63,18 @@ public class NotificationApiIntegrationTests
 
     private static async Task<ApiHost> StartAsync(
         string? historyToken,
-        TelegramOptions? telegram = null)
+        TelegramOptions? telegram = null,
+        string environment = "Production",
+        string? devAuthEnabled = null)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
-        var config = new Dictionary<string, string?>();
+        var config = new Dictionary<string, string?>
+        {
+            ["Jwt:MetadataAddress"] = TestSigningKeys.MetadataAddress,
+            [InternalEmailEndpoint.TokenKey] = InternalEmailToken,
+            [StartupConfiguration.DevAuthVariable] = devAuthEnabled,
+        };
         if (historyToken is not null)
         {
             config[NotificationHistoryEndpoint.TokenSetting] = historyToken;
@@ -67,18 +84,30 @@ public class NotificationApiIntegrationTests
 
         var dbName = "NotifApi_" + Guid.NewGuid();
         builder.Services.AddDbContext<NotifDbContext>(o => o.UseInMemoryDatabase(dbName));
+        builder.Services.AddRs256JwtBearer(builder.Configuration);
+        builder.Services.AddAuthorization();
+        var jwks = new JwksStubHandler(healthy: true);
+        builder.Services.PostConfigure<JwtBearerOptions>(
+            JwtBearerDefaults.AuthenticationScheme,
+            o => o.ConfigurationManager = jwks.CreateConfigurationManager());
+
         builder.Services.AddSingleton(telegram ?? TelegramOptions.Disabled);
         var sender = new FakeTelegramSender();
         builder.Services.AddSingleton<ITelegramSender>(sender);
         builder.Services.AddScoped<TelegramUpdateHandler>();
         var lookup = new FakeUserEmailLookup();
         builder.Services.AddSingleton<IUserEmailLookup>(lookup);
+        var emailSender = new RecordingEmailSender();
+        builder.Services.AddSingleton<INotificationService>(emailSender);
 
         var app = builder.Build();
-        app.UseMiddleware<GatewayIdentityMiddleware>();
+        app.UseAuthentication();
+        app.UseDevAuthIfEnabled();
+        app.UseAuthorization();
         app.MapNotificationEndpoints();
+        app.MapInternalEmailEndpoint();
         await app.StartAsync();
-        return new ApiHost(app, sender, lookup);
+        return new ApiHost(app, sender, lookup, emailSender);
     }
 
     private static TelegramOptions EnabledTelegram() => new("123456:test-bot-token", WebhookSecret, "https://telegram.test");
@@ -106,12 +135,9 @@ public class NotificationApiIntegrationTests
 
         if (userId is not null)
         {
-            req.Headers.TryAddWithoutValidation(GatewayIdentityMiddleware.UserIdHeader, userId.Value.ToString());
-        }
-
-        if (role is not null)
-        {
-            req.Headers.TryAddWithoutValidation(GatewayIdentityMiddleware.RoleHeader, role);
+            req.Headers.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                TestSigningKeys.CreateToken(userId.Value, role ?? "User"));
         }
 
         return req;
@@ -241,6 +267,48 @@ public class NotificationApiIntegrationTests
         var res = await api.Client.SendAsync(History(null, Guid.NewGuid()));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task History_InDevelopmentWithDevAuth_HeadersAuthenticateCaller()
+    {
+        await using var api = await StartAsync(HistoryToken, environment: Environments.Development, devAuthEnabled: "true");
+        await SeedHistoryAsync(api.Services);
+        var alice = Guid.NewGuid();
+        api.Lookup.Users[alice] = "alice@example.com";
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/notifications/history?page=1&size=20");
+        req.Headers.TryAddWithoutValidation(GatewayIdentityMiddleware.UserIdHeader, alice.ToString());
+        req.Headers.TryAddWithoutValidation(GatewayIdentityMiddleware.RoleHeader, "User");
+
+        var res = await api.Client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var body = await res.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(1, doc.RootElement.GetProperty("total").GetInt32());
+        Assert.DoesNotContain("bob@example.com", body);
+    }
+
+    [Fact]
+    public async Task InternalEmail_WithOpaqueBearerToken_SucceedsWhenJwtAuthIsActive()
+    {
+        await using var api = await StartAsync(HistoryToken);
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/internal/email")
+        {
+            Content = JsonContent.Create(new
+            {
+                to = "candidate@example.com",
+                subject = "Interview invite",
+                html = "<p>Hello</p>",
+            }),
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", InternalEmailToken);
+
+        var res = await api.Client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
+        Assert.Equal("candidate@example.com", Assert.Single(api.EmailSender.Recipients));
     }
 
     [Fact]

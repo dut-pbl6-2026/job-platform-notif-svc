@@ -1,16 +1,20 @@
 using System.Net;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Notif.Api.Auth;
+using Notif.Api.Configuration;
 using Notif.Api.Endpoints;
 using Notif.Api.Security;
 using Notif.Core.Entities;
 using Notif.Core.Interfaces;
 using Notif.Infrastructure.Data;
 using Notif.Infrastructure.Services;
+using Notif.Tests.Auth;
 using Xunit;
 
 namespace Notif.Tests;
@@ -23,9 +27,10 @@ namespace Notif.Tests;
 public sealed class NotificationAuthSecurityTests
 {
     private const string HistoryToken = "hist_test-Token_456";
-    private const string DevAuthSetting = "DEV_AUTH_ENABLED";
 
-    private static async Task<WebApplication> StartProductionHostAsync(string? devAuthEnabled = null)
+    private static async Task<WebApplication> StartProductionHostAsync(
+        string? devAuthEnabled = null,
+        bool forceRegisterMiddlewareDirectly = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -34,28 +39,50 @@ public sealed class NotificationAuthSecurityTests
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["Jwt:MetadataAddress"] = TestSigningKeys.MetadataAddress,
             [NotificationHistoryEndpoint.TokenSetting] = HistoryToken,
-            [DevAuthSetting] = devAuthEnabled,
+            [StartupConfiguration.DevAuthVariable] = devAuthEnabled,
         });
+
+        StartupConfiguration.ValidateDevAuth(builder.Configuration, builder.Environment);
 
         var dbName = "NotifAuthSec_" + Guid.NewGuid();
         builder.Services.AddDbContext<NotifDbContext>(o => o.UseInMemoryDatabase(dbName));
+        builder.Services.AddRs256JwtBearer(builder.Configuration);
+        builder.Services.AddAuthorization();
+        var jwks = new JwksStubHandler(healthy: true);
+        builder.Services.PostConfigure<JwtBearerOptions>(
+            JwtBearerDefaults.AuthenticationScheme,
+            o => o.ConfigurationManager = jwks.CreateConfigurationManager());
+
         builder.Services.AddSingleton(TelegramOptions.Disabled);
         builder.Services.AddSingleton<ITelegramSender>(new FakeTelegramSender());
         builder.Services.AddScoped<TelegramUpdateHandler>();
         builder.Services.AddSingleton<IUserEmailLookup>(new FakeUserEmailLookup());
 
         var app = builder.Build();
-        app.UseMiddleware<GatewayIdentityMiddleware>();
+        app.UseAuthentication();
+        if (forceRegisterMiddlewareDirectly)
+        {
+            app.UseMiddleware<GatewayIdentityMiddleware>();
+        }
+        else
+        {
+            app.UseDevAuthIfEnabled();
+        }
+
+        app.UseAuthorization();
         app.MapNotificationEndpoints();
         await app.StartAsync();
         return app;
     }
 
-    [Fact]
-    public async Task History_InProduction_WithIdentityHeadersAndNoToken_Returns401()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task History_InProduction_WithIdentityHeadersAndNoToken_Returns401(bool forceDirectMiddleware)
     {
-        await using var app = await StartProductionHostAsync();
+        await using var app = await StartProductionHostAsync(forceRegisterMiddlewareDirectly: forceDirectMiddleware);
         using (var scope = app.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<NotifDbContext>();
