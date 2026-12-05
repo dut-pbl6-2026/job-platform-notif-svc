@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Notif.Api.Auth;
 using Notif.Api.Bootstrap;
+using Notif.Api.Configuration;
 using Notif.Api.Endpoints;
 using Notif.Api.Observability;
 using Notif.Api.Security;
@@ -62,6 +63,9 @@ if (MigrateCommand.IsInvoked(args))
 NotificationHistoryEndpoint.ValidateTokenPolicy(
     builder.Configuration[NotificationHistoryEndpoint.TokenSetting],
     builder.Environment.IsDevelopment());
+
+// Header-based identity (GatewayIdentityMiddleware) is an explicit local-only opt-in.
+StartupConfiguration.ValidateDevAuth(builder.Configuration, builder.Environment);
 
 // RS256 access tokens from auth-svc, keys from its JWKS (Jwt:MetadataAddress). Skipped during EF design-time tooling.
 if (!EF.IsDesignTime)
@@ -147,7 +151,7 @@ app.UseServiceLogging();
 app.UseExceptionHandler();
 
 app.UseAuthentication();
-app.UseMiddleware<GatewayIdentityMiddleware>();
+app.UseDevAuthIfEnabled();
 app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
