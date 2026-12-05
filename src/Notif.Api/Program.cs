@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Notif.Api.Auth;
 using Notif.Api.Bootstrap;
 using Notif.Api.Endpoints;
 using Notif.Api.Observability;
@@ -61,6 +62,13 @@ if (MigrateCommand.IsInvoked(args))
 NotificationHistoryEndpoint.ValidateTokenPolicy(
     builder.Configuration[NotificationHistoryEndpoint.TokenSetting],
     builder.Environment.IsDevelopment());
+
+// RS256 access tokens from auth-svc, keys from its JWKS (Jwt:MetadataAddress). Skipped during EF design-time tooling.
+if (!EF.IsDesignTime)
+{
+    builder.Services.AddRs256JwtBearer(builder.Configuration);
+    builder.Services.AddAuthorization();
+}
 
 builder.Services.AddDbContext<NotifDbContext>(o => o.UseNpgsql(conn));
 builder.Services.AddServiceHealthChecks<NotifDbContext>(builder.Configuration);
@@ -138,9 +146,9 @@ var app = builder.Build();
 app.UseServiceLogging();
 app.UseExceptionHandler();
 
-// PBL6-79: history is scoped to the caller. The gateway forwards the validated JWT subject/role
-// as X-User-Id/X-User-Role (and strips client-supplied copies); this service has no public ingress.
+app.UseAuthentication();
 app.UseMiddleware<GatewayIdentityMiddleware>();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
