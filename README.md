@@ -15,6 +15,11 @@ cd job-platform-notif-svc
 # see .github/git-strategy.md for branching, <type>(<scope>): <subject> commits
 ```
 
+## Authentication
+- Caller-scoped HTTP endpoints (`GET /api/notifications/history`) validate RS256 access tokens issued by `auth-svc` using its OpenID/JWKS discovery document (`Jwt__MetadataAddress`, `Jwt__Issuer`, `Jwt__Audience`, 30 s clock skew). Startup fails when `Jwt__MetadataAddress` is missing.
+- Header-based local identity (`X-User-Id` / `X-User-Role`) is off by default and honoured only in `Development` when `DEV_AUTH_ENABLED=true` (and never overrides a validated JWT). Setting `DEV_AUTH_ENABLED=true` outside `Development` stops startup immediately.
+- Machine endpoints keep their dedicated credentials: `POST /api/notifications/telegram/webhook` checks `X-Telegram-Bot-Api-Secret-Token`, and `POST /api/internal/email` checks `Authorization: Bearer <NOTIF_INTERNAL_TOKEN>`.
+
 ## Health, logging & code quality
 - `GET /health` - static liveness (`{"status":"ok","service":"..."}`).
 - `GET /health/ready` - readiness with short-timeout dependency checks: database (503 when unreachable), Kafka (degraded, only when `KAFKA_BOOTSTRAP_SERVERS` is set), SMTP (degraded, only when `SMTP_HOST` is set).

@@ -9,8 +9,8 @@ namespace Notif.Api.Endpoints;
 
 /// <summary>
 /// Paginated notification delivery history (SRS NOTIF-01-06). Rows contain recipient PII, so access
-/// is scoped to the caller identified by the gateway (<c>X-User-Id</c>/<c>X-User-Role</c> forwarded
-/// from the validated JWT, see <see cref="GatewayIdentityMiddleware"/>):
+/// is scoped to the authenticated caller from a validated auth-svc RS256 JWT (or, in Development with
+/// <c>DEV_AUTH_ENABLED=true</c>, <see cref="GatewayIdentityMiddleware"/>):
 /// <list type="bullet">
 /// <item>An authenticated non-admin sees only the entries addressed to their own e-mail.</item>
 /// <item>An <c>Admin</c> sees the whole log.</item>
