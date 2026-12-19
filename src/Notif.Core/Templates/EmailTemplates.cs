@@ -19,7 +19,7 @@ public static class EmailTemplates
     {
         var safeTitle = string.IsNullOrWhiteSpace(jobTitle) ? "a job" : jobTitle.Trim();
         var subject = $"New application for {safeTitle}";
-        // baseUrl should be set to NOTIF_BASE_URL (e.g. "https://api.job-platform.com") so
+        // baseUrl should be set to NOTIF_BASE_URL so
         // that the link is absolute and works in email clients. Defaults to "" (relative) in
         // local/dev where baseUrl is not configured.
         var base_ = baseUrl.TrimEnd('/');

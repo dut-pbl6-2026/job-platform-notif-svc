@@ -51,7 +51,6 @@ Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReferenc
 - Subscriptions: table `telegram_subscriptions` (`ChatId` bigint, unique; `IsActive`). Unsubscribe deactivates the row; re-subscribe reactivates it.
 - `TelegramBroadcaster.BroadcastAsync(text)` sends plain text to every active chat and returns `{Sent, Failed}`. A failed chat is counted and skipped. Nothing calls it yet; wiring it to job events is a follow-up.
 - Bot API calls go through `TelegramBotClient` (plain `HttpClient`, not `IHttpClientFactory`, so the token-bearing URL is not logged).
-- Gateway: `/api/notifications/**` requires JWT, and Telegram cannot send one. The gateway needs an anonymous route for `/api/notifications/telegram/webhook` (follow-up in `job-platform-gateway`).
 
 Config (all from env, never committed):
 

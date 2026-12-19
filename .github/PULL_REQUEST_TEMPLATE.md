@@ -20,4 +20,4 @@
 ## Related Issues
 Closes #[issue-number]
 ## Branch
-`feature/* → develop → release/* → main` per `.github/git-strategy.md`
+`feature/* → main` per `.github/git-strategy.md`
