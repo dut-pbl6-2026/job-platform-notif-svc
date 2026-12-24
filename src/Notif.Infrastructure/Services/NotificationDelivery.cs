@@ -106,7 +106,7 @@ internal static class NotificationDelivery
         }
     }
 
-    private static bool IsUniqueConflict(DbUpdateException ex)
+    internal static bool IsUniqueConflict(DbUpdateException ex)
     {
         Exception? current = ex;
         while (current is not null)

@@ -36,7 +36,7 @@ Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReferenc
 ## SRS mapping (NOTIF-01)
 
 - `ApplicationEventsConsumer` — Consumes `application-events` topic (group `notif-svc`, the default for `KAFKA_GROUP_NOTIF`):
-  - `application.submitted` → recruiter template (NOTIF-01-03) is currently skipped: the event has no recruiter user id (see Recipient resolution).
+  - `application.submitted` → recruiter digest (NOTIF-01-03). The event's `recruiterId` (SharedKernel 0.5.0) is stored as a row in `recruiter_application_notices` (one per application, so a replay counts once). `RecruiterDigestWorker` checks every minute; a recruiter is due when their oldest unsent row has waited `RECRUITER_DIGEST_MINUTES` (default 30), and gets one email listing each job with its count, linked to `/recruiter/jobs/{id}/applications` under `NOTIF_BASE_URL`. Sent through `NotificationDelivery` (event type `recruiter.digest`, key = oldest row id). Events without `recruiterId` are skipped as before.
   - `application.status_changed` / `application.updated` → applicant email (NOTIF-01-01), address from auth-svc by `ApplicantId`.
   - Unknown or poison messages: `MessageOutcome.Skip` (offset committed, no retry loop).
   - Idempotency: unique index on `(ApplicationId, EventType, IdempotencyKey)` in `notification_logs`; application notifications default the key to the status snapshot, while `JobEventsConsumer` uses the envelope event id. Concurrent delivery handled via Postgres `23505` unique-violation catch.
@@ -78,7 +78,7 @@ Not implemented: keyword subscriptions, multiple subscriptions per chat, `/list`
 - 404: warning with the user id only, `Skip`. Nothing is sent.
 - Unavailable (transport, timeout, 5xx, 408, 429, bad body): retried in-process with bounded backoff (3 attempts), then `Retry` (Kafka redelivery). A 401/403 is not retried; it logs an error and returns `Retry`.
 - There is no fallback address. `NOTIF_DEFAULT_RECIPIENT` is not used for applicant mail.
-- `application.submitted` is **skipped** with a warning: the recruiter email needs a recruiter user id, which the event does not carry. Re-enable once the contract carries it.
+- `application.submitted`: the recruiter is the event's `recruiterId`, looked up in auth-svc when the digest is due. Lookup unavailable: the rows wait for the next run. Not found: the rows are stamped and dropped without email. No `recruiterId` (producers older than SharedKernel 0.5.0): skipped with a warning.
 
 `JobEventsConsumer` (gated by `NOTIF_JOB_EVENTS_ENABLED`) still uses `NOTIF_DEFAULT_RECIPIENT` / `SMTP_FROM`. It stays off until its recruiter lookup exists.
 
@@ -100,7 +100,7 @@ Not implemented: keyword subscriptions, multiple subscriptions per chat, `/list`
 
 **Always** read from `IConfiguration` / environment variables. Dev-only fallbacks in `appsettings.Development.json` only.
 
-- Required env vars: `DATABASE_URL_NOTIF`, `Jwt__MetadataAddress` (auth-svc OpenID/JWKS discovery URL, required in all environments), `Jwt__Issuer`, `Jwt__Audience`, `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC_APPLICATION_EVENTS`, `KAFKA_GROUP_NOTIF`, `KAFKA_TOPIC_JOB_EVENTS`, `KAFKA_GROUP_JOB_NOTIF`, `NOTIF_JOB_EVENTS_ENABLED`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `NOTIF_DEFAULT_RECIPIENT` (job events only), `NOTIF_HISTORY_TOKEN`, `NOTIF_BASE_URL`, `AUTH_SERVICE_URL` (auth-svc base URL, required outside Development), `AUTH_INTERNAL_TOKEN_FOR_NOTIF` (required outside Development, no default).
+- Required env vars: `DATABASE_URL_NOTIF`, `Jwt__MetadataAddress` (auth-svc OpenID/JWKS discovery URL, required in all environments), `Jwt__Issuer`, `Jwt__Audience`, `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC_APPLICATION_EVENTS`, `KAFKA_GROUP_NOTIF`, `KAFKA_TOPIC_JOB_EVENTS`, `KAFKA_GROUP_JOB_NOTIF`, `NOTIF_JOB_EVENTS_ENABLED`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `NOTIF_DEFAULT_RECIPIENT` (job events only), `NOTIF_HISTORY_TOKEN`, `NOTIF_BASE_URL` (web origin for digest links; without it the email names the page), `RECRUITER_DIGEST_MINUTES` (default 30), `AUTH_SERVICE_URL` (auth-svc base URL, required outside Development), `AUTH_INTERNAL_TOKEN_FOR_NOTIF` (required outside Development, no default).
 - Local dev-auth (optional): `DEV_AUTH_ENABLED=true` (allowed only in `Development` to accept `X-User-Id`/`X-User-Role` headers when no JWT is present; startup fails if set outside `Development`).
 - Telegram (optional, PBL6-63): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_API_BASE_URL` — see the Telegram section.
 

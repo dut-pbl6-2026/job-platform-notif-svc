@@ -108,6 +108,10 @@ builder.Services.Configure<KafkaOptions>(o =>
 // AUTH_SERVICE_URL or AUTH_INTERNAL_TOKEN_FOR_NOTIF is missing; there is no fallback recipient.
 builder.Services.AddAuthServiceClient(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<ApplicationEventsConsumer>();
+// New applications reach the recruiter as one digest (RECRUITER_DIGEST_MINUTES, default 30). Links in it
+// point at NOTIF_BASE_URL (the web origin); without it the email names the page instead.
+builder.Services.AddSingleton<RecruiterDigestService>();
+builder.Services.AddHostedService<RecruiterDigestWorker>();
 
 // feat(admin) Slice 5: job approval/rejection emails to recruiters.
 // Gated (NOTIF_JOB_EVENTS_ENABLED, off by default): JobUpdatedEvent carries neither the
