@@ -26,6 +26,18 @@ public class EmailTemplatesTests
     }
 
     [Fact]
+    public void StatusChangedToApplicant_Cancelled_SaysTheJobWasRemoved()
+    {
+        // app-svc cancels an open application when its job is deleted; it is not a decision on the candidate.
+        var (subject, html, text) = EmailTemplates.StatusChangedToApplicant("Backend Dev", "Cancelled");
+
+        Assert.Equal("The job Backend Dev is no longer available", subject);
+        Assert.Contains("was removed by the employer", html);
+        Assert.Contains("was removed by the employer", text);
+        Assert.DoesNotContain("Good luck", text);
+    }
+
+    [Fact]
     public void SubmittedToRecruiter_EmptyTitle_FallsBack()
     {
         var (subject, _, _) = EmailTemplates.SubmittedToRecruiter("", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
