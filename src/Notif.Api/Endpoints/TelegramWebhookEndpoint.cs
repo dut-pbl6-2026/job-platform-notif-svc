@@ -21,13 +21,12 @@ public static class TelegramWebhookEndpoint
         TelegramUpdateHandler handler,
         CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(handler);
-
         if (!SecretComparison.Matches(providedSecret, expectedSecret))
         {
             return Results.Unauthorized();
         }
 
+        ArgumentNullException.ThrowIfNull(handler);
         await handler.HandleAsync(body, ct);
         return Results.Ok();
     }
