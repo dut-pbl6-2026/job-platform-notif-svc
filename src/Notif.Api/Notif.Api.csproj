@@ -27,4 +27,12 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.20.1" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.20.1" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Notif.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Pinned above the JwtBearer transitive 10.0.2 (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+
 </Project>

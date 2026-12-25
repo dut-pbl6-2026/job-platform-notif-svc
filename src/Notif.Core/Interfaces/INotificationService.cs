@@ -3,6 +3,17 @@ namespace Notif.Core.Interfaces;
 /// <summary>One file attached to an outgoing message. Content is already encoded bytes.</summary>
 public sealed record EmailAttachment(string FileName, string ContentType, byte[] Content);
 
+/// <summary>Threading headers of an outgoing message. Null values are left to the transport.</summary>
+public sealed record EmailHeaders(string? ReplyTo, string? MessageId, string? InReplyTo, string? References);
+
+public sealed record OutgoingEmail(
+    string To,
+    string Subject,
+    string HtmlBody,
+    string TextBody,
+    EmailAttachment? Attachment = null,
+    EmailHeaders? Headers = null);
+
 /// <summary>Sends a rendered notification email through the configured transport.</summary>
 public interface INotificationService
 {
@@ -20,4 +31,7 @@ public interface INotificationService
         EmailAttachment? attachment,
         CancellationToken ct = default)
         => SendAsync(to, subject, htmlBody, textBody, ct);
+
+    Task SendAsync(OutgoingEmail email, CancellationToken ct = default) =>
+        SendAsync(email.To, email.Subject, email.HtmlBody, email.TextBody, email.Attachment, ct);
 }

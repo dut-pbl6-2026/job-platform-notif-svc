@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using Notif.Core.Entities;
 using Notif.Core.Interfaces;
 using Notif.Infrastructure.Data;
-using Npgsql;
 using SharedKernel.Kafka;
 
 namespace Notif.Infrastructure.Services;
@@ -74,7 +73,7 @@ internal static class NotificationDelivery
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException dbEx) when (IsUniqueConflict(dbEx))
+            catch (DbUpdateException dbEx) when (dbEx.IsUniqueViolation())
             {
                 // A concurrent delivery already logged this notification; the email
                 // went out above, so commit past it instead of looping forever.
@@ -104,23 +103,5 @@ internal static class NotificationDelivery
                 aggregateId, eventType);
             return MessageOutcome.Retry;
         }
-    }
-
-    private static bool IsUniqueConflict(DbUpdateException ex)
-    {
-        Exception? current = ex;
-        while (current is not null)
-        {
-            // Postgres unique_violation (23505), e.g. on
-            // IX_notification_logs_ApplicationId_EventType_StatusSnapshot.
-            if (current is PostgresException pg && pg.SqlState == "23505")
-            {
-                return true;
-            }
-
-            current = current.InnerException;
-        }
-
-        return false;
     }
 }
