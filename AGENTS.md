@@ -4,7 +4,7 @@
 
 ## Mise activation
 
-Activate `mise` for bare `dotnet`/`infisical` without `mise exec`:
+Activate `mise` for bare `dotnet` without `mise exec`:
 
 | Shell | Add to config file | Activate |
 |-------|--------------------|----------|
@@ -13,11 +13,11 @@ Activate `mise` for bare `dotnet`/`infisical` without `mise exec`:
 | `fish` | `~/.config/fish/config.fish` | `mise activate fish \| source` |
 | `PowerShell` | `$PROFILE` | `mise activate pwsh \| Out-String \| Invoke-Expression` |
 
-Agent uses `mise exec -- dotnet ...` / `mise exec -- infisical ...` due to non-interactive shell without `mise activate`; humans just use `dotnet` / `infisical` after `mise install`.
+Agent uses `mise exec -- dotnet ...` due to non-interactive shell without `mise activate`; humans just use `dotnet` after `mise install`.
 
 ## Scope
 
-`PBL6-35` MUST `NOTIF-01` — Email notification delivery triggered by Kafka application-events. `Port 5006` `net10.0` `YARP gateway`. Owner TM2 W4. DB `job_platform_notif` (Postgres — idempotency log only).
+`PBL6-35` MUST `NOTIF-01` — Email notification delivery triggered by Kafka application-events. `Port 5006` `net10.0` `YARP gateway`. Owner TM2 W4. DB `job_platform_notif` (Postgres: delivery log, email inbox/outbox, Telegram subscriptions, recruiter digest rows).
 
 ## Architecture — clean Api/Core/Infrastructure
 
@@ -25,13 +25,13 @@ Agent uses `mise exec -- dotnet ...` / `mise exec -- infisical ...` due to non-i
 src/Notif.Api            → Web API (Program.cs, /health, /api/notifications/history)
 src/Notif.Core           → Domain (NotificationLog entity, INotificationService, EmailTemplates)
 src/Notif.Infrastructure → Data (NotifDbContext, Migrations) + Services (SmtpEmailSender, LoggerEmailSender) + Workers (ApplicationEventsConsumer)
-tests/Notif.Tests        → xunit (ApplicationEventsConsumerRetryTests, EmailTemplatesTests)
+tests/Notif.Tests        → xunit (some tests need PostgreSQL: `TEST_POSTGRES` or localhost:5432)
 NotifService.sln         → mise run build/test
 ```
 
 Schema migration is a separate deploy step: `dotnet Notif.Api.dll migrate` (`Bootstrap/MigrateCommand.cs`, compose service `notif-migrate`). The web host never migrates on startup.
 
-Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReference JobPlatform.SharedKernel 0.4.0` via the GitHub Packages feed in `nuget.config`, never `ProjectReference` per `master-plan.md:132`). `MAINT-01` clean arch.
+Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReference JobPlatform.SharedKernel 0.5.0` via the GitHub Packages feed in `nuget.config`, never `ProjectReference` per `master-plan.md:132`). `MAINT-01` clean arch.
 
 ## SRS mapping (NOTIF-01)
 
@@ -42,7 +42,9 @@ Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReferenc
   - Idempotency: unique index on `(ApplicationId, EventType, IdempotencyKey)` in `notification_logs`; application notifications default the key to the status snapshot, while `JobEventsConsumer` uses the envelope event id. Concurrent delivery handled via Postgres `23505` unique-violation catch.
 - `JobEventsConsumer` — Consumes `job-events` topic (group `notif-svc-job`, the default for `KAFKA_GROUP_JOB_NOTIF`; **must stay distinct** from the application consumer's `notif-svc` group) for admin approval emails. **Gated by `NOTIF_JOB_EVENTS_ENABLED` (off by default)**: `JobUpdatedEvent` carries no recruiter address and no `previousStatus` transition yet, so enabling it in production needs the PBL6-35 recipient lookup plus the job-svc contract change. When enabled it only mails on a real transition (`Active` from another status = approved, `Rejected` from another status = rejected); an edit of an already-live job is silent. Missing `previousStatus`/`rejectionReason` are read from the raw envelope so the shared contract can grow without a package bump. Idempotency is per Kafka event (envelope `eventId`), so redelivery is deduped but a later `Rejected`/`Active` transition for the same job still emails.
 - `GET /api/notifications/history` (NOTIF-01-06) — Paginated delivery log (PII), scoped to the caller authenticated via an RS256 access token from auth-svc (`Jwt:MetadataAddress` / `Jwt__MetadataAddress` JWKS discovery, `Jwt__Issuer`, `Jwt__Audience`, 30 s clock skew; startup fails when `Jwt:MetadataAddress` is missing). Non-admin callers see only entries addressed to their own email; `Admin` sees the full log. `X-Internal-Token == NOTIF_HISTORY_TOKEN` (constant-time, mandatory outside Development) is a second-factor machine credential honoured only together with `Admin`. Header-based identity (`X-User-Id`/`X-User-Role` via `GatewayIdentityMiddleware`) is trusted **only** in `Development` when `DEV_AUTH_ENABLED=true` and only when the request carries no authenticated JWT; setting `DEV_AUTH_ENABLED=true` outside `Development` fails startup immediately.
-- `GET /health` — `{"status":"ok","service":"notification"}`.
+- `GET /health` — `{"status":"ok","service":"notification"}`. `GET /health/ready` checks the database (503), plus Kafka and SMTP (degraded) when configured.
+- Logging: Serilog, compact JSON outside Development, `X-Correlation-Id` reused or generated and echoed; headers and bodies are never logged.
+- SonarCloud (optional): CI runs it only when the `SONAR_TOKEN` secret exists; `SONAR_ORGANIZATION` / `SONAR_PROJECT_KEY` repo variables override the defaults.
 
 ## Telegram job alert bot (PBL6-63, SRS TELE-01)
 
@@ -114,7 +116,7 @@ Not implemented: keyword subscriptions, multiple subscriptions per chat, `/list`
 
 ```bash
 mise trust && mise install
-mise run sync-env && mise run verify
+mise run sync-env
 mise run build && mise run test && mise run format
 mise run ef-check
 mise run run  # http://localhost:5006/health → {"status":"ok","service":"notification"}
