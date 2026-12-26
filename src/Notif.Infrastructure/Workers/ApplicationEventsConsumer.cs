@@ -109,7 +109,7 @@ public class ApplicationEventsConsumer : KafkaConsumerService
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (NotificationDelivery.IsUniqueConflict(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation())
         {
             // A concurrent delivery of the same event stored it first.
         }

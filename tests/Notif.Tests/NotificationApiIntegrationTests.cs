@@ -14,6 +14,7 @@ using Notif.Api.Auth;
 using Notif.Api.Configuration;
 using Notif.Api.Endpoints;
 using Notif.Api.Security;
+using Notif.Core.Email;
 using Notif.Core.Entities;
 using Notif.Core.Interfaces;
 using Notif.Infrastructure.Data;
@@ -99,6 +100,8 @@ public class NotificationApiIntegrationTests
         builder.Services.AddSingleton<IUserEmailLookup>(lookup);
         var emailSender = new RecordingEmailSender();
         builder.Services.AddSingleton<INotificationService>(emailSender);
+        builder.Services.AddSingleton<IEmailAttachmentStore, LocalEmailAttachmentStore>();
+        builder.Services.AddScoped<OutboundEmailQueue>();
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -308,7 +311,10 @@ public class NotificationApiIntegrationTests
         var res = await api.Client.SendAsync(req);
 
         Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
-        Assert.Equal("candidate@example.com", Assert.Single(api.EmailSender.Recipients));
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NotifDbContext>();
+        Assert.Equal("candidate@example.com", Assert.Single(await db.EmailOutboxMessages.ToListAsync()).ToAddress);
+        Assert.Empty(api.EmailSender.Recipients);
     }
 
     [Fact]
