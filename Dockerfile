@@ -12,6 +12,10 @@ RUN dotnet publish src/Notif.Api/Notif.Api.csproj -c Release -o /out --no-restor
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /out ./
+# Email attachments (EMAIL_ATTACHMENT_PATH, a named volume on /app/data in compose). Docker seeds an empty
+# named volume with this directory's ownership, so it must exist and belong to the non-root app user.
+RUN mkdir -p /app/data && chown app:app /app/data
 EXPOSE 5006
 ENV ASPNETCORE_HTTP_PORTS=5006
+USER app
 ENTRYPOINT ["dotnet", "Notif.Api.dll"]

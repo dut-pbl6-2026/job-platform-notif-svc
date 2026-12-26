@@ -8,9 +8,8 @@ Prerequisites: `mise`, PostgreSQL, a running auth-svc, and `GITHUB_TOKEN` with `
 
 ```bash
 mise trust && mise install
-export Jwt__MetadataAddress=http://localhost:5001/.well-known/openid-configuration
-export DATABASE_URL_NOTIF='<Npgsql connection string>'
-mise exec -- dotnet run --project src/Notif.Api -- migrate
+mise run sync-env     # writes .env; or export the variables below
+mise run run migrate
 mise run run    # http://localhost:5006/health
 ```
 
@@ -26,12 +25,12 @@ mise run ef-check
 
 ## Configuration
 
-The service reads process environment variables, not `.env`.
+`mise run run` loads the repo-root `.env` if it exists (its values override exported variables); a bare `dotnet run` does not. `mise run sync-env` (with the infra repo cloned next to this one; Git for Windows on Windows) writes `.env` with the dev values.
 
 | Variable | Purpose |
 |----------|---------|
 | `Jwt__MetadataAddress` | auth-svc discovery URL. Required. |
-| `DATABASE_URL_NOTIF` | Npgsql connection string. Required outside Development. |
+| `DATABASE_URL_NOTIF` | Npgsql connection string. Required outside Development, where `appsettings.Development.json` has a local default. |
 | `KAFKA_BOOTSTRAP_SERVERS` | Needed to consume events. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Without `SMTP_HOST`, emails are only logged. |
 | `AUTH_SERVICE_URL`, `AUTH_INTERNAL_TOKEN_FOR_NOTIF` | Recipient lookup. Required outside Development. |
