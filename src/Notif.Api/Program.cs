@@ -109,6 +109,10 @@ builder.Services.Configure<KafkaOptions>(o =>
 // AUTH_SERVICE_URL or AUTH_INTERNAL_TOKEN_FOR_NOTIF is missing; there is no fallback recipient.
 builder.Services.AddAuthServiceClient(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<ApplicationEventsConsumer>();
+// New applications reach the recruiter as one digest (RECRUITER_DIGEST_MINUTES, default 30). Links in it
+// point at NOTIF_BASE_URL (the web origin); without it the email names the page instead.
+builder.Services.AddSingleton<RecruiterDigestService>();
+builder.Services.AddHostedService<RecruiterDigestWorker>();
 
 // Email outbox: app-svc mail and replies are durable rows with an idempotency key; this worker retries with backoff.
 builder.Services.AddScoped<EfEmailOutboxStore>();

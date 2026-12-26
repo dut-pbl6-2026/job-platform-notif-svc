@@ -9,6 +9,8 @@ public class NotifDbContext : DbContext
 
     public DbSet<TelegramSubscription> TelegramSubscriptions => Set<TelegramSubscription>();
 
+    public DbSet<RecruiterApplicationNotice> RecruiterApplicationNotices => Set<RecruiterApplicationNotice>();
+
     public DbSet<EmailThread> EmailThreads => Set<EmailThread>();
 
     public DbSet<EmailThreadParticipant> EmailThreadParticipants => Set<EmailThreadParticipant>();
@@ -50,6 +52,16 @@ public class NotifDbContext : DbContext
             b.HasIndex(e => e.ChatId).IsUnique();
             b.Property(e => e.ChatId).IsRequired();
             b.Property(e => e.IsActive).IsRequired();
+        });
+
+        modelBuilder.Entity<RecruiterApplicationNotice>(b =>
+        {
+            b.ToTable("recruiter_application_notices");
+            b.HasKey(e => e.Id);
+            b.HasIndex(e => e.ApplicationId).IsUnique();
+            // The digest worker reads the unsent rows of each recruiter.
+            b.HasIndex(e => new { e.RecruiterId, e.DigestedAt });
+            b.Property(e => e.JobTitle).HasMaxLength(RecruiterApplicationNotice.JobTitleMaxLength).IsRequired();
         });
 
         modelBuilder.Entity<EmailThread>(b =>

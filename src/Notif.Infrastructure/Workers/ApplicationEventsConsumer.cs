@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -85,14 +86,35 @@ public class ApplicationEventsConsumer : KafkaConsumerService
             return MessageOutcome.Skip;
         }
 
-        // The recruiter email needs the recruiter's user id, and application.submitted does not carry it
-        // (ApplicantId is the candidate, not the recipient). Sending to the applicant would be wrong and
-        // there is no fallback address, so the message is skipped until the contract carries the recruiter id.
-        _logger.LogWarning(
-            "Recruiter notification skipped for application {ApplicationId} on job {JobId}: "
-            + "application.submitted carries no recruiter user id to resolve.",
-            payload.ApplicationId, payload.JobId);
-        return MessageOutcome.Skip;
+        // Events from producers older than SharedKernel 0.5.0 have no recruiter. ApplicantId is the candidate,
+        // not the recipient, and there is no fallback address, so those are skipped.
+        if (payload.RecruiterId is not { } recruiterId || recruiterId == Guid.Empty)
+        {
+            _logger.LogWarning(
+                "Recruiter notification skipped for application {ApplicationId} on job {JobId}: "
+                + "application.submitted carries no recruiter user id to resolve.",
+                payload.ApplicationId, payload.JobId);
+            return MessageOutcome.Skip;
+        }
+
+        // Held for the recruiter's digest (RecruiterDigestService), not mailed one by one.
+        using var scope = _services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NotifDbContext>();
+        if (await db.RecruiterApplicationNotices.AnyAsync(n => n.ApplicationId == payload.ApplicationId, ct))
+            return MessageOutcome.Handled;
+
+        db.RecruiterApplicationNotices.Add(new RecruiterApplicationNotice(
+            payload.ApplicationId, payload.JobId, payload.JobTitle, recruiterId, payload.OccurredAt));
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation())
+        {
+            // A concurrent delivery of the same event stored it first.
+        }
+
+        return MessageOutcome.Handled;
     }
 
     private async Task<MessageOutcome> SendStatusChangedAsync(

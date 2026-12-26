@@ -11,6 +11,7 @@ public static class EmailTemplates
 {
     public const string ApplicationSubmitted = "application-submitted";
     public const string ApplicationStatusChanged = "application-status-changed";
+    public const string RecruiterDigest = "recruiter-digest";
     public const string JobApproved = "job-approved";
     public const string JobRejected = "job-rejected";
 
@@ -29,6 +30,52 @@ public static class EmailTemplates
             + $"<p><a href=\"{WebUtility.HtmlEncode(link)}\">View application</a></p>";
         var text = $"New application for {safeTitle}.\nApplicant: {applicantId}\nJob: {jobId}\nView: {link}";
         return (subject, html, text);
+    }
+
+    /// <summary>One line of a recruiter digest: a job and how many new applications it received.</summary>
+    public sealed record DigestJob(Guid JobId, string JobTitle, int Count);
+
+    /// <summary>
+    /// The recruiter's digest of new applications, one line per job. With <paramref name="webBaseUrl"/>
+    /// each job links to its applicants page; without it the email names the page instead.
+    /// </summary>
+    public static (string Subject, string Html, string Text) RecruiterDigestToRecruiter(
+        IReadOnlyList<DigestJob> jobs, string? webBaseUrl)
+    {
+        static string Applications(int count) => count == 1 ? "1 new application" : $"{count} new applications";
+
+        var total = jobs.Sum(j => j.Count);
+        var subject = Applications(total);
+        var baseUrl = string.IsNullOrWhiteSpace(webBaseUrl) ? null : webBaseUrl.Trim().TrimEnd('/');
+
+        var html = new System.Text.StringBuilder("<p>You have new applications:</p><ul>");
+        var text = new System.Text.StringBuilder("You have new applications:\n");
+        foreach (var job in jobs)
+        {
+            var title = string.IsNullOrWhiteSpace(job.JobTitle) ? "Untitled job" : job.JobTitle.Trim();
+            var line = $"{title}: {Applications(job.Count)}";
+            if (baseUrl is null)
+            {
+                html.Append($"<li>{WebUtility.HtmlEncode(line)}</li>");
+                text.Append($"- {line}\n");
+            }
+            else
+            {
+                var link = $"{baseUrl}/recruiter/jobs/{job.JobId}/applications";
+                html.Append($"<li><a href=\"{WebUtility.HtmlEncode(link)}\">{WebUtility.HtmlEncode(title)}</a>: {Applications(job.Count)}</li>");
+                text.Append($"- {line}: {link}\n");
+            }
+        }
+
+        html.Append("</ul>");
+        if (baseUrl is null)
+        {
+            const string where = "Open \"Tin tuyển dụng\" in the recruiter workspace to review them.";
+            html.Append($"<p>{WebUtility.HtmlEncode(where)}</p>");
+            text.Append(where);
+        }
+
+        return (subject, html.ToString(), text.ToString().TrimEnd());
     }
 
     public static (string Subject, string Html, string Text) StatusChangedToApplicant(string jobTitle, string newStatus)
