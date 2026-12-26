@@ -42,16 +42,10 @@ if (IsUnusable(conn))
     conn = builder.Configuration.GetConnectionString("NotifDb");
 }
 
+// The local development default lives in appsettings.Development.json only.
 if (IsUnusable(conn))
 {
-    if (builder.Environment.IsDevelopment())
-    {
-        conn = "Host=localhost;Port=5432;Database=job_platform_notif;Username=postgres;Password=postgres";
-    }
-    else
-    {
-        throw new InvalidOperationException("Connection string not configured. Set DATABASE_URL_NOTIF env var or ConnectionStrings:NotifDb.");
-    }
+    throw new InvalidOperationException("Connection string not configured. Set DATABASE_URL_NOTIF env var or ConnectionStrings:NotifDb.");
 }
 
 // Schema migration is a separate deploy step: `migrate` applies pending migrations and exits.
