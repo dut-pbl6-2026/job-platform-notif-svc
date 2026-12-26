@@ -82,6 +82,17 @@ public static class EmailTemplates
     {
         var safeTitle = string.IsNullOrWhiteSpace(jobTitle) ? "the job" : jobTitle.Trim();
         var safeStatus = string.IsNullOrWhiteSpace(newStatus) ? "updated" : newStatus.Trim().ToLowerInvariant();
+        if (safeStatus == "cancelled")
+        {
+            // Set by app-svc when the job is deleted: no one decided on the candidate.
+            var removed = $"Your application for {safeTitle} was closed because the job was removed by the employer.";
+            return (
+                $"The job {safeTitle} is no longer available",
+                $"<p>Your application for <strong>{WebUtility.HtmlEncode(safeTitle)}</strong> was closed because the job was removed by the employer.</p>"
+                    + "<p>No action is needed from you.</p>",
+                removed + "\nNo action is needed from you.");
+        }
+
         var subject = $"Your application for {safeTitle} has been {safeStatus}";
         var html = $"<p>Your application for <strong>{WebUtility.HtmlEncode(safeTitle)}</strong> has been <strong>{WebUtility.HtmlEncode(safeStatus)}</strong>.</p>"
             + "<p>Good luck with the next steps.</p>";
