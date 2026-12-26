@@ -4,12 +4,12 @@ namespace Notif.Core.Templates;
 public static class TelegramMessages
 {
     public const string Help =
-        "Job Platform alert bot\n\n"
+        "Vialo alert bot\n\n"
         + "/subscribe - receive job alerts in this chat\n"
         + "/unsubscribe - stop job alerts\n"
         + "/help - show this message";
 
-    public const string Welcome = "Welcome to the Job Platform alert bot.\n\n" + Help;
+    public const string Welcome = "Welcome to the Vialo alert bot.\n\n" + Help;
 
     public const string Subscribed = "You are subscribed to job alerts. Send /unsubscribe to stop.";
 

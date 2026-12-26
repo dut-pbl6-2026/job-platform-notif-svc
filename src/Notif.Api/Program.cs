@@ -5,6 +5,7 @@ using Notif.Api.Configuration;
 using Notif.Api.Endpoints;
 using Notif.Api.Observability;
 using Notif.Api.Security;
+using Notif.Core.Email;
 using Notif.Core.Interfaces;
 using Notif.Infrastructure.Configuration;
 using Notif.Infrastructure.Data;
@@ -109,6 +110,16 @@ builder.Services.Configure<KafkaOptions>(o =>
 builder.Services.AddAuthServiceClient(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<ApplicationEventsConsumer>();
 
+// Email outbox: app-svc mail and replies are durable rows with an idempotency key; this worker retries with backoff.
+builder.Services.AddScoped<EfEmailOutboxStore>();
+builder.Services.AddScoped<IEmailOutboxStore>(sp => sp.GetRequiredService<EfEmailOutboxStore>());
+builder.Services.AddScoped<EmailOutboxProcessor>();
+builder.Services.AddScoped<OutboundEmailQueue>();
+builder.Services.AddScoped<EmailRetention>();
+builder.Services.AddHostedService<EmailOutboxWorker>();
+builder.Services.AddHostedService<EmailRetentionWorker>();
+builder.Services.AddSingleton<IEmailAttachmentStore, LocalEmailAttachmentStore>();
+
 // feat(admin) Slice 5: job approval/rejection emails to recruiters.
 // Gated (NOTIF_JOB_EVENTS_ENABLED, off by default): JobUpdatedEvent carries neither the
 // recruiter's address nor a previous-status transition, so running it by default would
@@ -177,6 +188,8 @@ app.MapNotificationEndpoints();
 
 // app-svc: recruiter-composed email and interview invites, token-protected, never routed publicly.
 app.MapInternalEmailEndpoint();
+app.MapInboundEmailEndpoint();
+app.MapEmailInboxEndpoints();
 
 if (app.Environment.IsDevelopment()
     && SecretValue.Usable(app.Configuration[NotificationHistoryEndpoint.TokenSetting]) is null)
@@ -191,6 +204,14 @@ if (builder.Environment.IsDevelopment()
 {
     app.Logger.LogWarning(
         "AUTH_SERVICE_URL or AUTH_INTERNAL_TOKEN_FOR_NOTIF is not set. Applicant emails will be retried until they are configured.");
+}
+
+foreach (var setting in new[] { EmailSettings.ReplyDomainKey, EmailSettings.InboundSecretKey })
+{
+    if (SecretValue.Usable(app.Configuration[setting]) is null)
+    {
+        app.Logger.LogWarning("{Setting} is not set: the email inbox cannot receive mail.", setting);
+    }
 }
 
 if (!jobEventsEnabled)
