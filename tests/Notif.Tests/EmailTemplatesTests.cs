@@ -37,6 +37,32 @@ public class EmailTemplatesTests
         Assert.DoesNotContain("Good luck", text);
     }
 
+    [Theory]
+    [InlineData("Rejected")]
+    [InlineData(" rejected ")]
+    public void StatusChangedToApplicant_Rejected_ThanksTheCandidateInsteadOfWishingLuck(string status)
+    {
+        var (subject, html, text) = EmailTemplates.StatusChangedToApplicant("Backend Dev", status);
+
+        Assert.Equal("Your application for Backend Dev has been rejected", subject);
+        Assert.Contains("Thank you for taking the time to apply.", html);
+        Assert.Contains("Thank you for taking the time to apply.", text);
+        Assert.DoesNotContain("Good luck", html);
+        Assert.DoesNotContain("Good luck", text);
+    }
+
+    [Theory]
+    [InlineData("Reviewed")]
+    [InlineData("Shortlisted")]
+    [InlineData("Accepted")]
+    public void StatusChangedToApplicant_StillInProgress_WishesLuck(string status)
+    {
+        var (_, html, text) = EmailTemplates.StatusChangedToApplicant("Backend Dev", status);
+
+        Assert.Contains("Good luck with the next steps.", html);
+        Assert.Contains("Good luck with the next steps.", text);
+    }
+
     [Fact]
     public void SubmittedToRecruiter_EmptyTitle_FallsBack()
     {

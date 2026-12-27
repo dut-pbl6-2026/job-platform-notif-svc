@@ -93,10 +93,14 @@ public static class EmailTemplates
                 removed + "\nNo action is needed from you.");
         }
 
+        // A rejected candidate has no next steps to wish luck for.
+        var closing = safeStatus == "rejected"
+            ? "Thank you for taking the time to apply."
+            : "Good luck with the next steps.";
         var subject = $"Your application for {safeTitle} has been {safeStatus}";
         var html = $"<p>Your application for <strong>{WebUtility.HtmlEncode(safeTitle)}</strong> has been <strong>{WebUtility.HtmlEncode(safeStatus)}</strong>.</p>"
-            + "<p>Good luck with the next steps.</p>";
-        var text = $"Your application for {safeTitle} has been {safeStatus}.\nGood luck with the next steps.";
+            + $"<p>{closing}</p>";
+        var text = $"Your application for {safeTitle} has been {safeStatus}.\n{closing}";
         return (subject, html, text);
     }
 
