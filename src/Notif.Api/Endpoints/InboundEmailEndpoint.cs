@@ -15,6 +15,8 @@ namespace Notif.Api.Endpoints;
 public static class InboundEmailEndpoint
 {
     private const int MaxAttachmentBytes = 10 * 1024 * 1024;
+    // 10 MB attachments expand ~33% in base64; cap raw body before allocating MemoryStream.
+    private const int MaxRawBodyBytes = 15 * 1024 * 1024;
 
     public static IEndpointRouteBuilder MapInboundEmailEndpoint(this IEndpointRouteBuilder app)
     {
@@ -41,16 +43,28 @@ public static class InboundEmailEndpoint
             return Results.Problem("Inbound email is not configured.", statusCode: 503);
         }
 
-        using var buffer = new MemoryStream();
-        await http.Request.Body.CopyToAsync(buffer, ct);
-        var raw = buffer.ToArray();
+        // Validate header presence and timestamp replay window before buffering the body into RAM.
+        var providedSignature = http.Request.Headers[InboundEmailSecurity.SignatureHeader].ToString();
+        var providedTimestamp = http.Request.Headers[InboundEmailSecurity.TimestampHeader].ToString();
+        var now = DateTimeOffset.UtcNow;
+        if (string.IsNullOrWhiteSpace(providedSignature)
+            || !long.TryParse(providedTimestamp, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+            || Math.Abs(now.ToUnixTimeSeconds() - seconds) > (long)InboundEmailSecurity.ReplayWindow.TotalSeconds)
+            return Results.Json(new { message = "Unauthorized" }, statusCode: 401);
+
+        if (http.Request.ContentLength is > MaxRawBodyBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+        var raw = await ReadBoundedAsync(http.Request.Body, MaxRawBodyBytes, ct);
+        if (raw is null)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
 
         if (!InboundEmailSecurity.VerifySignature(
-                http.Request.Headers[InboundEmailSecurity.SignatureHeader].ToString(),
-                http.Request.Headers[InboundEmailSecurity.TimestampHeader].ToString(),
+                providedSignature,
+                providedTimestamp,
                 secret,
                 raw,
-                DateTimeOffset.UtcNow))
+                now))
             return Results.Json(new { message = "Unauthorized" }, statusCode: 401);
 
         InboundEmailRequest? request;
@@ -215,6 +229,25 @@ public static class InboundEmailEndpoint
                 db.EmailMessages.Any(m => m.ThreadId == thread.Id && references.Contains(m.MessageId))
                 && db.EmailThreadParticipants.Any(p => p.ThreadId == thread.Id && p.Address == from))
             .FirstOrDefaultAsync(ct);
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(Stream body, int maxBytes, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await body.ReadAsync(chunk, ct);
+            if (read == 0)
+                return buffer.ToArray();
+
+            total += read;
+            if (total > maxBytes)
+                return null;
+
+            buffer.Write(chunk, 0, read);
+        }
     }
 
     private static string FileName(string value) =>

@@ -86,6 +86,18 @@ public class EmailInboxEndpointTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task CandidateRole_MasksOtherParticipantAddressesToReplyAlias()
+    {
+        var response = await _host.AsAsync(_candidate, HttpMethod.Get, $"/threads/{_threadId}", role: "User");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var thread = await EmailTestHost.ReadJsonAsync(response);
+        var message = Assert.Single(thread.GetProperty("messages").EnumerateArray());
+        Assert.Equal(_alias, message.GetProperty("fromAddress").GetString());
+        Assert.Equal(Candidate, message.GetProperty("toAddress").GetString());
+        Assert.DoesNotContain(Recruiter, thread.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("Admin")]
