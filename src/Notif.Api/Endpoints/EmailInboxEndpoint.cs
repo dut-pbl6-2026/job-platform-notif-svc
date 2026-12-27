@@ -71,11 +71,14 @@ public static class EmailInboxEndpoint
         size = Math.Clamp(size, 1, 100);
 
         var email = caller!.Email;
+        var role = ctx.User.FindFirst(ClaimTypes.Role)?.Value ?? ctx.User.FindFirst("role")?.Value;
+        var isCandidate = string.Equals(role, "User", StringComparison.OrdinalIgnoreCase);
+        var now = DateTime.UtcNow;
         var query = db.EmailThreads.AsNoTracking()
             .Where(thread => db.EmailThreadParticipants.Any(p => p.ThreadId == thread.Id && p.Address == email));
 
         var total = await query.CountAsync(ct);
-        var items = await query
+        var rawItems = await query
             .OrderByDescending(thread => thread.LastMessageAt)
             .Skip((page - 1) * size)
             .Take(size)
@@ -85,6 +88,7 @@ public static class EmailInboxEndpoint
                 thread.ApplicationId,
                 thread.CompanyId,
                 thread.Subject,
+                thread.ReplyAlias,
                 thread.LastMessageAt,
                 messageCount = db.EmailMessages.Count(message => message.ThreadId == thread.Id),
                 lastMessage = db.EmailMessages
@@ -96,11 +100,35 @@ public static class EmailInboxEndpoint
                         message.ToAddress,
                         message.ToAddresses,
                         message.Body,
+                        message.BodyExpiresAtUtc,
                         message.SentAtUtc,
                     })
                     .FirstOrDefault(),
             })
             .ToListAsync(ct);
+
+        var items = rawItems.Select(thread => new
+        {
+            thread.Id,
+            thread.ApplicationId,
+            thread.CompanyId,
+            thread.Subject,
+            thread.LastMessageAt,
+            thread.messageCount,
+            lastMessage = thread.lastMessage is null
+                ? null
+                : new
+                {
+                    FromAddress = MaskAddress(thread.lastMessage.FromAddress, email, thread.ReplyAlias, isCandidate),
+                    ToAddress = MaskAddress(thread.lastMessage.ToAddress, email, thread.ReplyAlias, isCandidate),
+                    ToAddresses = thread.lastMessage.ToAddresses
+                        .Select(address => MaskAddress(address, email, thread.ReplyAlias, isCandidate))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray(),
+                    Body = thread.lastMessage.BodyExpiresAtUtc <= now ? "[redacted]" : thread.lastMessage.Body,
+                    thread.lastMessage.SentAtUtc,
+                },
+        });
 
         return Results.Ok(new { items, total, page, size });
     }
@@ -119,10 +147,14 @@ public static class EmailInboxEndpoint
         if (!await IsParticipantAsync(db, threadId, caller!.Email, ct))
             return Results.NotFound();
 
+        var role = ctx.User.FindFirst(ClaimTypes.Role)?.Value ?? ctx.User.FindFirst("role")?.Value;
+        var isCandidate = string.Equals(role, "User", StringComparison.OrdinalIgnoreCase);
+        var now = DateTime.UtcNow;
+
         var thread = await db.EmailThreads.AsNoTracking()
             .FirstAsync(candidate => candidate.Id == threadId, ct);
 
-        var messages = await db.EmailMessages.AsNoTracking()
+        var rawMessages = await db.EmailMessages.AsNoTracking()
             .Where(message => message.ThreadId == threadId)
             .OrderBy(message => message.SentAtUtc)
             .Select(message => new
@@ -134,6 +166,7 @@ public static class EmailInboxEndpoint
                 message.ToAddresses,
                 message.Subject,
                 message.Body,
+                message.BodyExpiresAtUtc,
                 message.SentAtUtc,
                 attachments = message.Attachments.Select(attachment => new
                 {
@@ -145,6 +178,22 @@ public static class EmailInboxEndpoint
             })
             .ToListAsync(ct);
 
+        var messages = rawMessages.Select(message => new
+        {
+            message.Id,
+            message.Direction,
+            FromAddress = MaskAddress(message.FromAddress, caller.Email, thread.ReplyAlias, isCandidate),
+            ToAddress = MaskAddress(message.ToAddress, caller.Email, thread.ReplyAlias, isCandidate),
+            ToAddresses = message.ToAddresses
+                .Select(address => MaskAddress(address, caller.Email, thread.ReplyAlias, isCandidate))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            message.Subject,
+            Body = message.BodyExpiresAtUtc <= now ? "[redacted]" : message.Body,
+            message.SentAtUtc,
+            message.attachments,
+        });
+
         return Results.Ok(new
         {
             thread.Id,
@@ -154,6 +203,13 @@ public static class EmailInboxEndpoint
             thread.ReplyAlias,
             messages,
         });
+    }
+
+    private static string MaskAddress(string address, string callerEmail, string replyAlias, bool isCandidate)
+    {
+        if (!isCandidate || string.Equals(address, callerEmail, StringComparison.OrdinalIgnoreCase))
+            return address;
+        return replyAlias;
     }
 
     internal static async Task<IResult> DownloadAttachment(
