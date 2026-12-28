@@ -55,6 +55,12 @@ public class SmtpEmailSender : INotificationService
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress("Vialo", MailboxAddress.Parse(from).Address));
         message.To.Add(MailboxAddress.Parse(email.To.Trim()));
+        foreach (var cc in email.Cc ?? [])
+        {
+            if (cc.Equals(email.To.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+            message.Cc.Add(MailboxAddress.Parse(cc.Trim()));
+        }
         message.Subject = email.Subject;
         ApplyHeaders(message, email.Headers);
 

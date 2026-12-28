@@ -35,8 +35,14 @@ namespace Notif.Infrastructure.Migrations
                     b.Property<DateTime>("BodyExpiresAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("BodyHtml")
+                        .HasColumnType("text");
+
                     b.Property<DateTime?>("BodyRedactedAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.PrimitiveCollection<string[]>("CcAddresses")
+                        .HasColumnType("text[]");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -140,6 +146,9 @@ namespace Notif.Infrastructure.Migrations
 
                     b.Property<DateTime?>("BodyRedactedAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.PrimitiveCollection<string[]>("CcAddresses")
+                        .HasColumnType("text[]");
 
                     b.Property<Guid>("ConcurrencyStamp")
                         .IsConcurrencyToken()

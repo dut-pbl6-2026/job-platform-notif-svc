@@ -164,8 +164,10 @@ public static class EmailInboxEndpoint
                 message.FromAddress,
                 message.ToAddress,
                 message.ToAddresses,
+                message.CcAddresses,
                 message.Subject,
                 message.Body,
+                message.BodyHtml,
                 message.BodyExpiresAtUtc,
                 message.SentAtUtc,
                 attachments = message.Attachments.Select(attachment => new
@@ -188,8 +190,13 @@ public static class EmailInboxEndpoint
                 .Select(address => MaskAddress(address, caller.Email, thread.ReplyAlias, isCandidate))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
+            CcAddresses = (message.CcAddresses ?? [])
+                .Select(address => MaskAddress(address, caller.Email, thread.ReplyAlias, isCandidate))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
             message.Subject,
             Body = message.BodyExpiresAtUtc <= now ? "[redacted]" : message.Body,
+            BodyHtml = message.BodyExpiresAtUtc <= now ? null : message.BodyHtml,
             message.SentAtUtc,
             message.attachments,
         });
@@ -262,6 +269,8 @@ public static class EmailInboxEndpoint
             return Invalid("text", "Text is required.");
         if (request.Text.Length > MaxReplyLength)
             return Invalid("text", $"Text cannot exceed {MaxReplyLength} characters.");
+        if (request.Html?.Length > MaxReplyLength)
+            return Invalid("html", $"Html cannot exceed {MaxReplyLength} characters.");
         if (request.IdempotencyKey?.Length > InternalEmailEndpoint.MaxIdempotencyKeyLength)
             return Invalid(
                 "idempotencyKey",
@@ -297,6 +306,11 @@ public static class EmailInboxEndpoint
             .FirstOrDefaultAsync(ct);
 
         var text = request.Text.Trim();
+        var html = EmailHtml.Sanitize(request.Html);
+        if (html.Length > MaxReplyLength)
+            return Invalid("html", $"Html cannot exceed {MaxReplyLength} characters.");
+        if (!EmailHtml.HasText(html))
+            html = $"<p>{WebUtility.HtmlEncode(text).ReplaceLineEndings("<br>")}</p>";
         var headers = new EmailHeaders(
             thread.ReplyAlias,
             MessageIds.Create(thread.ReplyAlias[(thread.ReplyAlias.LastIndexOf('@') + 1)..]),
@@ -316,12 +330,12 @@ public static class EmailInboxEndpoint
             headers.InReplyTo,
             headers.References,
             otherToAddresses: recipients.Skip(1),
-            idempotencyKey: key);
+            idempotencyKey: key,
+            bodyHtml: html);
 
         db.EmailMessages.Add(outbound);
         thread.RecordMessage(now);
 
-        var html = $"<p>{WebUtility.HtmlEncode(text).ReplaceLineEndings("<br>")}</p>";
         foreach (var recipient in recipients)
         {
             db.EmailOutboxMessages.Add(new EmailOutboxMessage(
@@ -364,4 +378,4 @@ public static class EmailInboxEndpoint
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }
 
-public sealed record ReplyEmailRequest(string? Text, string? IdempotencyKey = null);
+public sealed record ReplyEmailRequest(string? Text, string? IdempotencyKey = null, string? Html = null);

@@ -12,7 +12,8 @@ public sealed record OutgoingEmail(
     string HtmlBody,
     string TextBody,
     EmailAttachment? Attachment = null,
-    EmailHeaders? Headers = null);
+    EmailHeaders? Headers = null,
+    IReadOnlyList<string>? Cc = null);
 
 /// <summary>Sends a rendered notification email through the configured transport.</summary>
 public interface INotificationService

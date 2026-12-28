@@ -26,9 +26,13 @@ public class EmailMessage : Entity
     public string FromAddress { get; private set; } = "";
     public string ToAddress { get; private set; } = "";
     public string[] ToAddresses { get; private set; } = [];
+    /// <summary>Carbon-copy recipients of the original message; null/empty when there were none.</summary>
+    public string[]? CcAddresses { get; private set; }
     public string? IdempotencyKey { get; private set; }
     public string Subject { get; private set; } = "";
     public string Body { get; private set; } = "";
+    /// <summary>HTML version of the body (recruiter rich text); null for inbound or plain-only mail.</summary>
+    public string? BodyHtml { get; private set; }
     public string? ProviderMessageId { get; private set; }
     public DateTime SentAtUtc { get; private set; }
     public DateTime BodyExpiresAtUtc { get; private set; }
@@ -51,7 +55,9 @@ public class EmailMessage : Entity
         string? providerMessageId = null,
         DateTime? bodyExpiresAtUtc = null,
         IEnumerable<string>? otherToAddresses = null,
-        string? idempotencyKey = null)
+        string? idempotencyKey = null,
+        string? bodyHtml = null,
+        IEnumerable<string>? ccAddresses = null)
     {
         if (threadId == Guid.Empty)
             throw new ArgumentException("ThreadId is required.", nameof(threadId));
@@ -66,9 +72,18 @@ public class EmailMessage : Entity
             ToAddress,
             .. (otherToAddresses ?? []).Select(address => Normalize(address, AddressMaxLength, nameof(otherToAddresses))),
         ];
+        var cc = (ccAddresses ?? [])
+            .Select(address => address?.Trim() ?? "")
+            .Where(address => address.Length > 0)
+            .Select(address => Normalize(address, AddressMaxLength, nameof(ccAddresses)))
+            .Where(address => !address.Equals(ToAddress, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        CcAddresses = cc.Length > 0 ? cc : null;
         IdempotencyKey = Trim(idempotencyKey, IdempotencyKeyMaxLength);
         Subject = Normalize(subject, SubjectMaxLength, nameof(subject));
         Body = Normalize(body, int.MaxValue, nameof(body));
+        BodyHtml = Trim(bodyHtml, int.MaxValue);
         SentAtUtc = sentAtUtc;
         InReplyTo = Trim(inReplyTo, MessageIdMaxLength);
         References = Trim(references, ReferencesMaxLength);
@@ -85,6 +100,7 @@ public class EmailMessage : Entity
             return;
 
         Body = "[redacted]";
+        BodyHtml = null;
         BodyRedactedAtUtc = DateTime.UtcNow;
         Touch();
     }

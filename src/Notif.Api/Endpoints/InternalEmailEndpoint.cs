@@ -24,6 +24,7 @@ public static class InternalEmailEndpoint
     private const int MaxBodyLength = 200_000;
     private const int MaxIcsBytes = 256 * 1024;
     private const int MaxParticipants = 50;
+    private const int MaxCcRecipients = 10;
     private const int MaxRevocations = 500;
 
     public static IEndpointRouteBuilder MapInternalEmailEndpoint(this IEndpointRouteBuilder app)
@@ -60,7 +61,11 @@ public static class InternalEmailEndpoint
         if (request.Subject.Trim().Length > EmailOutboxMessage.SubjectMaxLength)
             return Invalid("subject", $"subject cannot exceed {EmailOutboxMessage.SubjectMaxLength} characters.");
 
-        if (request.Html.Length > MaxBodyLength)
+        var html = EmailHtml.Sanitize(request.Html);
+        if (!EmailHtml.HasText(html))
+            return Invalid("html", "html must contain text.");
+
+        if (html.Length > MaxBodyLength)
             return Invalid("html", $"html cannot exceed {MaxBodyLength} characters.");
 
         if (request.Text?.Length > MaxBodyLength)
@@ -84,6 +89,19 @@ public static class InternalEmailEndpoint
             participants.Add(address);
         }
 
+        if (request.Cc?.Count > MaxCcRecipients)
+            return Invalid("cc", $"cc cannot exceed {MaxCcRecipients} addresses.");
+        var cc = new List<string>();
+        foreach (var value in request.Cc ?? [])
+        {
+            var address = EmailAddresses.ParseSingle(value);
+            if (address is null)
+                return Invalid("cc", "Every cc entry must be one email address.");
+            if (!address.Equals(to, StringComparison.OrdinalIgnoreCase)
+                && !cc.Contains(address, StringComparer.OrdinalIgnoreCase))
+                cc.Add(address);
+        }
+
         EmailAttachment? attachment = null;
         if (!string.IsNullOrWhiteSpace(request.IcsContent))
         {
@@ -100,19 +118,20 @@ public static class InternalEmailEndpoint
         }
 
         var subject = request.Subject.Trim();
-        var text = string.IsNullOrWhiteSpace(request.Text) ? StripTags(request.Html) : request.Text;
+        var text = string.IsNullOrWhiteSpace(request.Text) ? StripTags(html) : request.Text;
 
         var queued = await queue.QueueAsync(
             new QueueEmailCommand(
                 string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim(),
                 to,
                 subject,
-                request.Html,
+                html,
                 string.IsNullOrWhiteSpace(text) ? subject : text,
                 attachment,
                 request.ApplicationId,
                 request.CompanyId,
-                participants),
+                participants,
+                cc),
             ct);
 
         return Results.Accepted(value: new { threadId = queued.ThreadId, queued = true });
@@ -224,4 +243,5 @@ public sealed record InternalEmailRequest(
     string? IdempotencyKey = null,
     Guid? ApplicationId = null,
     Guid? CompanyId = null,
-    IReadOnlyList<string>? Participants = null);
+    IReadOnlyList<string>? Participants = null,
+    IReadOnlyList<string>? Cc = null);

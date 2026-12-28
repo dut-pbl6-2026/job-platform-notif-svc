@@ -23,6 +23,8 @@ public class EmailOutboxMessage : Entity
 
     public string IdempotencyKey { get; private set; } = "";
     public string ToAddress { get; private set; } = "";
+    /// <summary>Carbon-copy recipients sent in the Cc header; null/empty when there were none.</summary>
+    public string[]? CcAddresses { get; private set; }
     public string Subject { get; private set; } = "";
     public string HtmlBody { get; private set; } = "";
     public string TextBody { get; private set; } = "";
@@ -55,7 +57,8 @@ public class EmailOutboxMessage : Entity
         string? attachmentContentType = null,
         byte[]? attachmentContent = null,
         Guid? threadId = null,
-        EmailHeaders? headers = null)
+        EmailHeaders? headers = null,
+        IEnumerable<string>? ccAddresses = null)
     {
         IdempotencyKey = Normalize(idempotencyKey, IdempotencyKeyMaxLength, nameof(idempotencyKey));
         ToAddress = Normalize(toAddress, AddressMaxLength, nameof(toAddress));
@@ -71,6 +74,14 @@ public class EmailOutboxMessage : Entity
         MessageId = Trim(headers?.MessageId, EmailMessage.MessageIdMaxLength);
         InReplyTo = Trim(headers?.InReplyTo, EmailMessage.MessageIdMaxLength);
         References = Trim(headers?.References, EmailMessage.ReferencesMaxLength);
+        var cc = (ccAddresses ?? [])
+            .Select(address => address?.Trim() ?? "")
+            .Where(address => address.Length > 0)
+            .Select(address => Normalize(address, AddressMaxLength, nameof(ccAddresses)))
+            .Where(address => !address.Equals(ToAddress, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        CcAddresses = cc.Length > 0 ? cc : null;
 
         if ((AttachmentFileName is null) != (AttachmentContent is null))
             throw new ArgumentException("Attachment file name and content must be provided together.");
@@ -86,7 +97,8 @@ public class EmailOutboxMessage : Entity
         AttachmentFileName is not null && AttachmentContentType is not null && AttachmentContent is not null
             ? new EmailAttachment(AttachmentFileName, AttachmentContentType, AttachmentContent)
             : null,
-        new EmailHeaders(ReplyTo, MessageId, InReplyTo, References));
+        new EmailHeaders(ReplyTo, MessageId, InReplyTo, References),
+        CcAddresses);
 
     public void Redact(DateTime nowUtc)
     {

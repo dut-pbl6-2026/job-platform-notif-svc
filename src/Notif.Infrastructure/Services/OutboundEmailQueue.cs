@@ -12,6 +12,7 @@ namespace Notif.Infrastructure.Services;
 
 /// <param name="To">A bare address, as returned by <see cref="EmailAddresses"/>.</param>
 /// <param name="Participants">Bare addresses that join the thread but are not sent this message.</param>
+/// <param name="Cc">Bare addresses that receive a copy (Cc) and join the thread.</param>
 public sealed record QueueEmailCommand(
     string? IdempotencyKey,
     string To,
@@ -21,7 +22,8 @@ public sealed record QueueEmailCommand(
     EmailAttachment? Attachment,
     Guid? ApplicationId,
     Guid? CompanyId,
-    IReadOnlyList<string> Participants);
+    IReadOnlyList<string> Participants,
+    IReadOnlyList<string>? Cc = null);
 
 public sealed record QueuedEmail(Guid? ThreadId);
 
@@ -116,7 +118,8 @@ public sealed class OutboundEmailQueue(
             command.Attachment?.ContentType,
             command.Attachment?.Content,
             thread?.Id,
-            headers));
+            headers,
+            command.Cc));
 
         await db.SaveChangesAsync(ct);
         return new QueuedEmail(thread?.Id);
@@ -138,6 +141,7 @@ public sealed class OutboundEmailQueue(
             .ToListAsync(ct);
 
         var joining = command.Participants
+            .Concat(command.Cc ?? [])
             .Prepend(command.To)
             .Distinct(StringComparer.Ordinal)
             .Except(known, StringComparer.Ordinal)
@@ -168,7 +172,9 @@ public sealed class OutboundEmailQueue(
             command.Text,
             now,
             headers.InReplyTo,
-            headers.References);
+            headers.References,
+            bodyHtml: command.Html,
+            ccAddresses: command.Cc);
         db.EmailMessages.Add(message);
         thread.AssignCompany(command.CompanyId);
         thread.RecordMessage(now);

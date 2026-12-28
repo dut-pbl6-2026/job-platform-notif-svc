@@ -88,6 +88,20 @@ public class SmtpEmailSenderTests
     }
 
     [Fact]
+    public async Task Cc_IsOnTheWire_WithoutDuplicatingTheToAddress()
+    {
+        var message = await SendAsync(new OutgoingEmail(
+            "candidate@example.test",
+            "Subject",
+            "<p>Hi</p>",
+            "Hi",
+            Cc: ["hr@example.test", "Candidate@Example.Test", "manager@example.test"]));
+
+        Assert.Equal(["candidate@example.test"], message.To.Mailboxes.Select(mailbox => mailbox.Address));
+        Assert.Equal(["hr@example.test", "manager@example.test"], message.Cc.Mailboxes.Select(mailbox => mailbox.Address));
+    }
+
+    [Fact]
     public async Task MalformedParentIds_AreLeftOutInsteadOfBlockingTheSend()
     {
         var message = await SendAsync(new OutgoingEmail(
