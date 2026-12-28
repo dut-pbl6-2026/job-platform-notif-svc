@@ -82,7 +82,10 @@ public class EmailInboxEndpointTests : IAsyncLifetime
 
             var thread = await ThreadAsync(user);
             Assert.Equal(_alias, thread.GetProperty("replyAlias").GetString());
-            Assert.Single(thread.GetProperty("messages").EnumerateArray());
+            var message = Assert.Single(thread.GetProperty("messages").EnumerateArray());
+            // App-sent mail carries the configured sender's display name for recruiters.
+            Assert.Equal("Vialo", message.GetProperty("fromName").GetString());
+            Assert.Equal("Vialo", item.GetProperty("lastMessage").GetProperty("fromName").GetString());
         }
     }
 
@@ -94,6 +97,7 @@ public class EmailInboxEndpointTests : IAsyncLifetime
         var thread = await EmailTestHost.ReadJsonAsync(response);
         var message = Assert.Single(thread.GetProperty("messages").EnumerateArray());
         Assert.Equal(_alias, message.GetProperty("fromAddress").GetString());
+        Assert.Equal(JsonValueKind.Null, message.GetProperty("fromName").ValueKind);
         Assert.Equal(Candidate, message.GetProperty("toAddress").GetString());
         Assert.DoesNotContain(Recruiter, thread.GetRawText(), StringComparison.OrdinalIgnoreCase);
     }

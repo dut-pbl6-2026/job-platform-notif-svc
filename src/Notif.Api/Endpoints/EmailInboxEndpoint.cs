@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Net.Http.Headers;
 using Notif.Core.Email;
 using Notif.Core.Entities;
@@ -59,6 +60,7 @@ public static class EmailInboxEndpoint
         HttpContext ctx,
         NotifDbContext db,
         IUserEmailLookup lookup,
+        IConfiguration config,
         CancellationToken ct,
         int page = 1,
         int size = 20)
@@ -73,6 +75,7 @@ public static class EmailInboxEndpoint
         var email = caller!.Email;
         var role = ctx.User.FindFirst(ClaimTypes.Role)?.Value ?? ctx.User.FindFirst("role")?.Value;
         var isCandidate = string.Equals(role, "User", StringComparison.OrdinalIgnoreCase);
+        var (sender, senderName) = SenderIdentity(config);
         var now = DateTime.UtcNow;
         var query = db.EmailThreads.AsNoTracking()
             .Where(thread => db.EmailThreadParticipants.Any(p => p.ThreadId == thread.Id && p.Address == email));
@@ -120,6 +123,7 @@ public static class EmailInboxEndpoint
                 : new
                 {
                     FromAddress = MaskAddress(thread.lastMessage.FromAddress, email, thread.ReplyAlias, isCandidate),
+                    FromName = FromNameFor(thread.lastMessage.FromAddress, isCandidate, sender, senderName),
                     ToAddress = MaskAddress(thread.lastMessage.ToAddress, email, thread.ReplyAlias, isCandidate),
                     ToAddresses = thread.lastMessage.ToAddresses
                         .Select(address => MaskAddress(address, email, thread.ReplyAlias, isCandidate))
@@ -138,6 +142,7 @@ public static class EmailInboxEndpoint
         HttpContext ctx,
         NotifDbContext db,
         IUserEmailLookup lookup,
+        IConfiguration config,
         CancellationToken ct)
     {
         var (caller, denied) = await ResolveCallerAsync(ctx.User, lookup, ct);
@@ -149,6 +154,7 @@ public static class EmailInboxEndpoint
 
         var role = ctx.User.FindFirst(ClaimTypes.Role)?.Value ?? ctx.User.FindFirst("role")?.Value;
         var isCandidate = string.Equals(role, "User", StringComparison.OrdinalIgnoreCase);
+        var (sender, senderName) = SenderIdentity(config);
         var now = DateTime.UtcNow;
 
         var thread = await db.EmailThreads.AsNoTracking()
@@ -185,6 +191,7 @@ public static class EmailInboxEndpoint
             message.Id,
             message.Direction,
             FromAddress = MaskAddress(message.FromAddress, caller.Email, thread.ReplyAlias, isCandidate),
+            FromName = FromNameFor(message.FromAddress, isCandidate, sender, senderName),
             ToAddress = MaskAddress(message.ToAddress, caller.Email, thread.ReplyAlias, isCandidate),
             ToAddresses = message.ToAddresses
                 .Select(address => MaskAddress(address, caller.Email, thread.ReplyAlias, isCandidate))
@@ -218,6 +225,26 @@ public static class EmailInboxEndpoint
             return address;
         return replyAlias;
     }
+
+    /// <summary>The configured outbound mailbox (SMTP_FROM, which may include a display name) and its display name.</summary>
+    private static (string? Address, string Name) SenderIdentity(IConfiguration config)
+    {
+        var address = EmailAddresses.ParseSingle(config[EmailSettings.SenderKey]);
+        var name = config["SMTP_FROM_NAME"];
+        return (address, string.IsNullOrWhiteSpace(name) ? "Vialo" : name.Trim());
+    }
+
+    /// <summary>
+    /// App-sent mail comes from the shared SMTP mailbox. Recruiters should see the configured brand name
+    /// instead of that mailbox address; candidates already get the reply alias and a friendly UI label.
+    /// </summary>
+    private static string? FromNameFor(string? address, bool isCandidate, string? senderAddress, string senderName) =>
+        !isCandidate
+        && senderAddress is not null
+        && !string.IsNullOrWhiteSpace(address)
+        && address.Equals(senderAddress, StringComparison.OrdinalIgnoreCase)
+            ? senderName
+            : null;
 
     internal static async Task<IResult> DownloadAttachment(
         Guid threadId,
