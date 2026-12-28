@@ -13,20 +13,21 @@ namespace Notif.Tests;
 /// <summary>What actually reaches an SMTP server, captured by a minimal in-process one.</summary>
 public class SmtpEmailSenderTests
 {
-    private static async Task<MimeMessage> SendAsync(OutgoingEmail email)
+    private static async Task<MimeMessage> SendAsync(OutgoingEmail email, string? fromName = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var received = ReceiveAsync(listener);
 
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["SMTP_HOST"] = "127.0.0.1",
-                ["SMTP_PORT"] = ((IPEndPoint)listener.LocalEndpoint).Port.ToString(),
-                ["SMTP_FROM"] = "noreply@platform.example.test",
-            })
-            .Build();
+        var settings = new Dictionary<string, string?>
+        {
+            ["SMTP_HOST"] = "127.0.0.1",
+            ["SMTP_PORT"] = ((IPEndPoint)listener.LocalEndpoint).Port.ToString(),
+            ["SMTP_FROM"] = "noreply@platform.example.test",
+        };
+        if (fromName is not null)
+            settings["SMTP_FROM_NAME"] = fromName;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         await new SmtpEmailSender(config, NullLogger<SmtpEmailSender>.Instance).SendAsync(email);
 
         using var data = new MemoryStream(Encoding.UTF8.GetBytes(await received));
@@ -85,6 +86,18 @@ public class SmtpEmailSenderTests
         Assert.Equal("parent@mail.example.test", message.InReplyTo);
         Assert.Equal(["root@mail.example.test", "parent@mail.example.test"], message.References);
         Assert.Equal("invite.ics", Assert.Single(message.Attachments).ContentDisposition!.FileName);
+        Assert.Equal("Vialo", message.From.Mailboxes.Single().Name);
+    }
+
+    [Fact]
+    public async Task ConfiguredSenderName_IsUsedInTheFromHeader()
+    {
+        var message = await SendAsync(
+            new OutgoingEmail("candidate@example.test", "Hello", "<p>Hi</p>", "Hi"),
+            fromName: "Vialo Tuyển dụng");
+
+        Assert.Equal("Vialo Tuyển dụng", message.From.Mailboxes.Single().Name);
+        Assert.Equal("noreply@platform.example.test", message.From.Mailboxes.Single().Address);
     }
 
     [Fact]

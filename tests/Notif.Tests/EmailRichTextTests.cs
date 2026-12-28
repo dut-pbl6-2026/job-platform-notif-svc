@@ -30,6 +30,38 @@ public class EmailRichTextTests
     }
 
     [Fact]
+    public void Sanitize_DropsAttributeTricks_ObfuscatedSchemesAndKeepsAllowedFormatting()
+    {
+        var html = EmailHtml.Sanitize(
+            "<details open ontoggle=alert(1)><p/onmouseover=alert(2)>Hi <em>there</em></p>" +
+            "<a href=\"java&#x73;cript:alert(3)\">bad</a> <a href=\"  JaVaScRiPt:alert(4)\">bad2</a>" +
+            "<hr><ul><li>item</li></ul><p><a href=\"https://vialo.vn\">good</a></p>" +
+            "<svg><script>alert(5)</script></svg><img src=x onerror=alert(6)>");
+
+        Assert.Contains("<p>Hi <em>there</em></p>", html);
+        Assert.Contains("<hr>", html);
+        Assert.Contains("<ul><li>item</li></ul>", html);
+        Assert.Contains("<a href=\"https://vialo.vn\" rel=\"noopener noreferrer\" target=\"_blank\">good</a>", html);
+        Assert.DoesNotContain("details", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ontoggle", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("onmouseover", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("onerror", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("script", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("svg", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("javascript", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<img", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Sanitize_HandlesMalformedMarkupWithoutThrowing()
+    {
+        Assert.Equal("", EmailHtml.Sanitize("<script>alert(1)"));
+        Assert.Equal("", EmailHtml.Sanitize("<style>body{}</style>"));
+        Assert.Equal("<p>a &lt; b and 3 > 2</p>", EmailHtml.Sanitize("<p>a < b and 3 > 2</p>"));
+        Assert.Equal("", EmailHtml.Sanitize("<!-- only a comment -->"));
+    }
+
+    [Fact]
     public void PlainTextAndHasText_IgnoreTagsAndWhitespace()
     {
         Assert.Equal("Hello world", EmailHtml.ToPlainText("<p>Hello&nbsp;<strong>world</strong></p>"));

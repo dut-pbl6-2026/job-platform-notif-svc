@@ -52,8 +52,12 @@ public class SmtpEmailSender : INotificationService
             throw new InvalidOperationException("SMTP not configured. Set SMTP_HOST.");
         }
 
+        var fromName = _config["SMTP_FROM_NAME"];
+        if (string.IsNullOrWhiteSpace(fromName))
+            fromName = "Vialo";
+
         var message = new MimeMessage();
-        message.From.Add(new MailboxAddress("Vialo", MailboxAddress.Parse(from).Address));
+        message.From.Add(new MailboxAddress(fromName, MailboxAddress.Parse(from).Address));
         message.To.Add(MailboxAddress.Parse(email.To.Trim()));
         foreach (var cc in email.Cc ?? [])
         {
